@@ -1,0 +1,2 @@
+# Preserve versioned bytes, including CSV and source-file digests.
+* -text

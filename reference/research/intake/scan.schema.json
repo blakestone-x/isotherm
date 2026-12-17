@@ -1,0 +1,180 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "else": {
+        "maxProperties": 26
+      },
+      "if": {
+        "properties": {
+          "source": {
+            "const": "measured"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "raw_sha256",
+          "evidence_sha256"
+        ]
+      }
+    },
+    {
+      "else": {
+        "properties": {
+          "drive_handling": {
+            "const": "corrected_to_zero"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "drive_uV_rms": {
+            "const": 0
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "drive_handling": {
+            "const": "zero_amplitude_limit"
+          }
+        }
+      }
+    }
+  ],
+  "properties": {
+    "axis": {
+      "const": "chemical_potential_minus_2v_kBTcold"
+    },
+    "axis_calibrated": {
+      "const": true
+    },
+    "bias_kBTcold": {
+      "const": 1.28
+    },
+    "calibration_mK": {
+      "const": 8
+    },
+    "channels": {
+      "const": "t_CB_to_HA,r_HA_to_CB"
+    },
+    "cold_mK": {
+      "const": 16
+    },
+    "conductance_unit": {
+      "const": "e^2/h"
+    },
+    "contract": {
+      "const": "thermal-scan/1"
+    },
+    "device_id": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$",
+      "type": "string"
+    },
+    "drive_handling": {
+      "enum": [
+        "zero_amplitude_limit",
+        "corrected_to_zero"
+      ]
+    },
+    "drive_uV_rms": {
+      "minimum": 0,
+      "type": "number"
+    },
+    "error_abs": {
+      "exclusiveMaximum": 1,
+      "exclusiveMinimum": 0,
+      "type": "number"
+    },
+    "error_type": {
+      "const": "uniform_absolute_including_systematics"
+    },
+    "evidence_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "fixed_filter_under_load": {
+      "const": true
+    },
+    "hot_mK": {
+      "const": 32
+    },
+    "instrument_id": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$",
+      "type": "string"
+    },
+    "mask_count": {
+      "const": 0
+    },
+    "modes_per_lead": {
+      "const": 1
+    },
+    "normalization_id": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$",
+      "type": "string"
+    },
+    "offset_unit": {
+      "const": "ueV"
+    },
+    "raw_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "representation": {
+      "const": "normalized_conductance"
+    },
+    "row_count": {
+      "maximum": 100000,
+      "minimum": 2,
+      "type": "integer"
+    },
+    "run_id": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$",
+      "type": "string"
+    },
+    "scan_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "source": {
+      "enum": [
+        "synthetic",
+        "measured"
+      ]
+    },
+    "thermal_kernel_only": {
+      "const": true
+    }
+  },
+  "required": [
+    "axis",
+    "axis_calibrated",
+    "bias_kBTcold",
+    "calibration_mK",
+    "channels",
+    "cold_mK",
+    "conductance_unit",
+    "contract",
+    "device_id",
+    "drive_handling",
+    "drive_uV_rms",
+    "error_abs",
+    "error_type",
+    "fixed_filter_under_load",
+    "hot_mK",
+    "instrument_id",
+    "mask_count",
+    "modes_per_lead",
+    "normalization_id",
+    "offset_unit",
+    "representation",
+    "row_count",
+    "run_id",
+    "scan_sha256",
+    "source",
+    "thermal_kernel_only"
+  ],
+  "type": "object"
+}
