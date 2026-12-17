@@ -229,17 +229,39 @@ function audit(r){
   </section>`;
 }
 
+function heatLoss(y){
+  const check = y.leakage_sensitivity;
+  if(!check?.cases?.length)return '';
+  const lines=check.cases.map(c=>{
+    const label=c.multiplier===1?'1× · reference':num(c.multiplier,1)+'×';
+    const result=c.accepted?c.direction:'unresolved';
+    return `<tr><th scope="row">${label}</th><td>${pct(c.gain_pct)}</td><td>${interval(c.sensitivity_pct,3)}</td><td>${esc(result)}</td></tr>`;
+  }).join('');
+  return `<section class="panel losses" aria-labelledby="loss-title">
+    <h2 id="loss-title">How heat loss changes the result</h2>
+    <p>Multiply the assumed heat-loss coefficient at both islands. Each row solves again for both temperatures and potentials.</p>
+    <div class="scroll" tabindex="0" role="region" aria-label="Heat-loss comparison">
+      <table><thead><tr><th scope="col">Loss factor</th><th scope="col">Gain</th><th scope="col">Refit range</th><th scope="col">vs. reference</th></tr></thead>
+      <tbody>${lines}</tbody></table>
+    </div>
+    <p><strong>Across these assumptions · ${esc(check.direction)}</strong></p>
+    <p class="muted">Each gain compares modeled power with the same elastic limit. The refits are selected stress tests. No statistical coverage is implied.</p>
+    ${codeView('Rebalanced states, heat budgets and checks',check)}
+  </section>`;
+}
 function finding(r){
   const y=r.result, yes=y.outcome==='model-supported';
   const value=y.interval_pct ? interval(y.interval_pct) : pct(y.gain_pct);
   return `<aside class="panel finding">
-    <div class="flex"><h2>Decision</h2>${badge(y.outcome)}</div>
+    <div class="flex"><h2>${y.leakage_sensitivity?'Fixed model':'Decision'}</h2>${badge(y.outcome)}</div>
     ${value!=='—' ? `<div class="gain ${y.interval_pct?'wide':''} ${yes?'':'caution'}">${value}</div><div class="muted">${y.interval_pct?'Conditional gain range':'Modeled power gain'} vs. elastic reference</div>` : ''}
     ${yes?'':'<p class="caution"><strong>Abstain from a device decision</strong></p>'}
     <p>${esc(y.reason)}</p>
     ${Number.isFinite(y.power_aw)?`<dl class="metrics">${stat('Power',num(y.power_aw,4)+' aW')}${stat('Elastic limit',num(y.ledger?.benchmark_aw,4)+' aW')}
       ${stat('Current',num(y.ledger?.current_pa,4)+' pA')}${stat('Applied bias',num(y.ledger?.bias_uv,4)+' µV')}</dl>`:''}
     ${y.sensitivity_pct?`<div class="stress"><span>Refit sensitivities</span><strong>${interval(y.sensitivity_pct)}</strong><small>Selected perturbations only. No confidence level.</small></div>`:''}
+    ${y.leakage_sensitivity?.direction==='inconclusive'?`<div class="warning"><strong>${icon('alert',16)} Heat-loss sensitivity is inconclusive</strong>
+      <p>${y.leakage_sensitivity.sign_reversal?'Changing the assumed losses reverses the central estimate.':'The tested cases do not resolve the sign.'} Withhold a device decision until the losses are measured.</p></div>`:''}
     ${y.width_demo?`<div class="warning"><strong>${icon('alert',16)} Width can reverse the sign</strong>
       <p>Using the broadened 10–90% width of ${num(y.width_demo.observed_10_90_uev)} µeV as intrinsic predicts <b>${pct(y.width_demo.naive_gain_pct,2)}</b>.</p></div>`:''}
     ${y.affected?`<p><b>Affected</b> · ${esc(y.affected)}</p>`:!yes&&y.affected_lines?`<p>Affected CSV lines ${esc(y.affected_lines.join('–'))}</p>`:''}
@@ -257,6 +279,7 @@ function workbench(){
   if(r.model==='intake') return top+bar+`<div class="split"><section class="panel"><h2>Intake only</h2>${preview(a)}</section>${finding(r)}</div>${audit(r)}`;
   return top+bar+comparison()+`<div class="split">
     <div class="stack"><section class="panel plot">${y.plot?.length?chartMarkup:'Plot unavailable'}</section>
+    ${heatLoss(y)}
     <section class="panel">
       <h2>Numerical checks</h2>
       <dl class="metrics four">${stat('Solver residual',sci(y.residual))}${stat('Condition number',num(y.condition,2))}${stat('Grid difference',sci(y.numerical?.grid_max_delta))}${stat('Jacobian error',sci(y.numerical?.jacobian_max_error))}</dl>

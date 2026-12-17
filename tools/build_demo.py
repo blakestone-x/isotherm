@@ -68,6 +68,11 @@ def build_payload():
                      jacobian_error=result["numerical"]["jacobian_max_error"],
                      starts=len(result["candidates"]), refits=len(result["refits"]),
                      current_pa=result["ledger"]["current_pa"], benchmark_aw=result["ledger"]["benchmark_aw"])
+            if "leakage_sensitivity" in result:
+                check = result["leakage_sensitivity"]
+                d["loss_direction"] = check["direction"]
+                d["loss_cases"] = [{k:row[k] for k in ("multiplier","gain_pct","sensitivity_pct","direction")}
+                                   for row in check["cases"]]
             plot = np.array(result["plot"])
             if not np.array_equal(trace, plot[:, :3]):
                 raise ValueError("Plot cannot be traced to input rows")
@@ -304,6 +309,13 @@ function audit(i,d) {
   } else {
     if (d.gain_pct != null) {
       content += `<p><b>Refit sensitivity ${interval(d.sensitivity_pct,3)}</b> · The four perturbations re-solve both floating contacts. This range has no statistical coverage guarantee. The heat-loss law is illustrative.</p>`;
+      if (d.loss_cases) {
+        content += '<p><b>Across heat-loss assumptions · '+esc(d.loss_direction)+'</b></p>'+
+          disclosure('Compare rebalanced solutions', d.loss_cases.map(c=>
+            line(c.multiplier+'× assumed loss',pct(c.gain_pct))+
+            '<p>Refits · '+(c.sensitivity_pct ? interval(c.sensitivity_pct,3) : 'unresolved')+' · '+esc(c.direction)+'</p>').join('')+
+            '<p>Verify the heat losses at both islands under load before acting on the modeled sign.</p>');
+      }
       content += disclosure('Solver checks and units',line('Power · kB²Tc²/h', num(d.power,9))+line('Hot electronic heat · kB²Tc²/h', num(d.heat,9))+
         line('Starting states',d.starts)+line('Maximum balance residual',sci(d.residual))+line('Jacobian condition',num(d.condition,3))+
         line('Jacobian check',sci(d.jacobian_error))+line('Grid disagreement',sci(d.grid_delta))+

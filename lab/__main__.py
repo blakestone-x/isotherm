@@ -9,8 +9,13 @@ from .core import ROOT, Catalog, Integrity, FIXTURES, CASES, sha, uid
 from .service import Jobs, fixture, import_scan, require_result, trial
 from .ops import exclusive, snapshot, restore
 
-def run_example(out,name):
+def run_example(out,name,zip_out=None):
+    from .archive import verify_export
     from .evidence import bundle,verify
+    if out and zip_out:
+        raise ValueError("Choose one output type")
+    if zip_out and (zip_out.is_symlink() or zip_out.exists()):
+        raise ValueError("Choose a new ZIP destination")
     with tempfile.TemporaryDirectory() as tmp:
         db=Catalog(Path(tmp)/"data")
         with db.tx():
@@ -27,14 +32,31 @@ def run_example(out,name):
             row=require_result(db,l,p,r["id"])
             d=row["result"]
             data=bundle(db,l,p,r["id"])
-            folder=out if out else Path(tmp)/"evidence"
-            folder.mkdir(mode=0o700,parents=True,exist_ok=False)
-            # Only extract archives just created in this process.
-            with zipfile.ZipFile(io.BytesIO(data)) as z: z.extractall(folder)
-            check=verify(folder)
+            if zip_out:
+                temp_archive=Path(tmp)/"evidence.zip"
+                temp_archive.write_bytes(data)
+                check=verify_export(temp_archive)
+                with zip_out.open("xb") as stream:
+                    stream.write(data)
+                check["archive_sha256"]=sha(data)
+            else:
+                folder=out or Path(tmp)/"evidence"
+                folder.mkdir(mode=0o700,parents=True,exist_ok=False)
+                # Only archives created in this process take this path.
+                with zipfile.ZipFile(io.BytesIO(data)) as z:
+                    z.extractall(folder)
+                check=verify(folder)
+            if "leakage_sensitivity" in d:
+                sensitivity=d["leakage_sensitivity"]
+                check["heat_loss_check"]={
+                    "direction":sensitivity["direction"],
+                    "central_sign_reversal":sensitivity["sign_reversal"],
+                    "scope":sensitivity["scope"],
+                    "cases":[{k:case[k] for k in ("multiplier","gain_pct","sensitivity_pct","direction")}
+                             for case in sensitivity["cases"]]}
             return {**check,"name":name,"power":d.get("power"),"power_aw":d.get("power_aw"),
                     "decision":d["reason"],"next_test":d["next_test"],
-                    "retained":str(folder) if out else False}
+                    "retained":str(out or zip_out) if out or zip_out else False}
         finally:
             jobs.shutdown()
             db.db.close()
@@ -50,9 +72,11 @@ def main():
     web.add_argument("--host",default="127.0.0.1",choices=["127.0.0.1"])
     example=cmds.add_parser("replay")
     example.add_argument("--case",default="clean",choices=FIXTURES+CASES)
-    example.add_argument("--out",type=Path)
+    destination=example.add_mutually_exclusive_group()
+    destination.add_argument("--out",type=Path,help="Retain evidence in a new directory")
+    destination.add_argument("--zip",type=Path,help="Retain a verified ZIP at a new path")
     check=cmds.add_parser("verify")
-    check.add_argument("folder",type=Path)
+    check.add_argument("evidence",type=Path,help="Original workbench ZIP or extracted evidence directory")
     check.add_argument("--fingerprint")
     for name in ("backup","restore"): cmds.add_parser(name).add_argument("folder",type=Path)
     cmds.add_parser("inventory")
@@ -75,10 +99,10 @@ def main():
         import unittest
         suite=unittest.defaultTestLoader.discover(str(ROOT/"tests"),top_level_dir=str(ROOT))
         if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful(): sys.exit(1)
-    elif args.cmd=="replay": print(json.dumps(run_example(args.out,args.case),indent=2))
+    elif args.cmd=="replay": print(json.dumps(run_example(args.out,args.case,args.zip),indent=2))
     elif args.cmd=="verify":
-        from .evidence import verify
-        print(json.dumps(verify(args.folder,args.fingerprint),indent=2))
+        from .archive import verify_export
+        print(json.dumps(verify_export(args.evidence,args.fingerprint),indent=2))
     elif args.cmd=="backup": print("Verified events copied",snapshot(args.data,args.folder))
     elif args.cmd=="restore": print("Verified events restored",restore(args.folder,args.data))
     else:

@@ -78,10 +78,19 @@ def report(row):
         label(44,512,"What could change this decision")
         pair=d["sensitivity_pct"]
         stress=(f"Listed nonlinear refits give {pair[0]:+.3f}% to {pair[1]:+.3f}%." if pair else "Some refits failed.")
-        y=para(532,stress+" These are sensitivity tests. They give no confidence level or guaranteed power interval. Heat loss is assumed. Additional loading, heating or a shifted spectrum can reverse the sign.")
+        y=para(531,stress+" These sensitivities have no statistical confidence level or guaranteed coverage.",10)
+        sensitivity=d.get("leakage_sensitivity")
+        if sensitivity:
+            scales=[f'{s["multiplier"]:g}x' for s in sensitivity["cases"]]
+            high=max(sensitivity["cases"],key=lambda s:s["multiplier"])
+            result=f'Across {", ".join(scales)} assumed losses, the direction is {sensitivity["direction"]}.'
+            if high.get("accepted") and high.get("sensitivity_pct"):
+                lo,hi=high["sensitivity_pct"]
+                result+=f' At {high["multiplier"]:g}x the central gain is {high["gain_pct"]:+.3f}% and the refits span {lo:+.3f}% to {hi:+.3f}%.'
+            y=para(y+3,result,10,WARM if sensitivity["direction"]=="inconclusive" else INK)
         if d.get("width_demo"):
             w=d["width_demo"]
-            para(y+7,f'Observed width as intrinsic gives {w["naive_gain_pct"]:+.3f}%. Direct simulation of the fitted step gives {w["fitted_gain_pct"]:+.3f}%. Neither comparison supplies independent thermometry.',10,MUTED)
+            para(y+3,f'Using the observed width as intrinsic gives {w["naive_gain_pct"]:+.3f}%. The fitted step gives {w["fitted_gain_pct"]:+.3f}%.',9.5,MUTED)
     else:
         label(44,225,"Conditional gain range" if interval else "Evidence boundary")
         if interval:
@@ -134,7 +143,7 @@ def report(row):
         text(44,532+34*i,caption,9,MUTED)
         text(44,545+34*i,value,9,INK,"Courier")
     label(44,649,"04   /   Reproduce from the matching trusted release")
-    text(44,669,"python -m lab verify /path/to/extracted-evidence",10,INK,"Courier")
+    text(44,669,"python -m lab verify /path/to/evidence.zip",10,INK,"Courier")
     para(690,"Check the signing key against a separately retained fingerprint. Inspect the raw files, result.json and reviews.json. Matching digests alone cannot authenticate the experiment or the operator.",9.5,MUTED)
     c.showPage()
     c.save()

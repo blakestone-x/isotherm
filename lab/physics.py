@@ -23,6 +23,7 @@ REF = .316346711370206
 HOT = (-2 * V, 2.)
 COLD = (-V, 1.)
 EXPONENT = 5.709
+LEAKAGE_FACTORS = (.5, 1., 2.5)
 SCALE = 2.752e-8 * TC**EXPONENT / P0
 SEEDS = ((-1.25, 1.15, -2.7, 1.8), (-3., 1.85, -.7, 1.1), (-.25, 1.5, -3.8, 1.5))
 RES_TOL, GRID_TOL, JAC_TOL, COND_MAX = 1e-9, 1e-4, 1e-7, 1e8
@@ -218,7 +219,7 @@ def _perturbations(system, y, gq, e, budget):
     ]:
         for sign in (-1, 1):
             perturbed = gq + sign*step*np.sign(grad)
-            refit = _Fit(system.k, perturbed, offsets=sign*offsets)
+            refit = _Fit(system.k, perturbed, offsets=sign*offsets, multiplier=system.multiplier)
             result = refit.solve(y)
             stresses.append(dict(source=name, direction=sign, **result))
     return stresses, dict(moment_order=["t_number", "t_energy", "r_number", "r_energy"],
@@ -348,31 +349,17 @@ def _influences(system, u, data, reversed_order):
                 sum_abs=np.abs(weights).sum(axis=0))
 
 
-def analyze(samples: np.ndarray, error_abs: float, *, direction: str = "ascending") -> dict:
-    """Replay preflighted micro-eV, t, r data. An intake pass is a prerequisite."""
-    if direction not in ("ascending", "descending"):
-        raise ValueError("Direction must describe the original sweep.")
-    data, u, budget = _check(samples, error_abs)
-    k, gq = _projection(u, data[:, 1:], "gauss32")
-    system = _Fit(k, gq)
+def _balance(k, gq, alternate_grid, error_abs, budget, multiplier):
+    """Re-solve the four coupled equations and stress cases at a single heat law."""
+    system = _Fit(k, gq, multiplier=multiplier)
     candidates = [system.solve(seed) for seed in SEEDS]
     valid = [c for c in candidates if c["accepted"]]
-    detail = dict(profile=PROFILE, candidates=candidates, assumptions=ASSUMPTIONS,
-                  state_order=["muA_shift_kBTc", "TA_over_Tc", "muB_shift_kBTc", "TB_over_Tc"],
-                  inference_scope="Conditional power relative to a matched elastic channel under the fixed heat law.",
-                  next_test=NEXT, reference=REF, power_unit_aw=P0*1e18,
-                  units={"offset": "ueV", "t": "e^2/h", "r": "e^2/h", "power": "kB^2 Tc^2 / h",
-                         "heat": "kB^2 Tc^2 / h", "charge": "e kB Tc / h", "gain_pct": "%"},
-                  model={"scan_mK": 8, "cold_mK": 16, "hot_mK": 32, "bias_kBTc": V,
-                         "phonon_W_per_Kn": 2.752e-8, "n": EXPONENT, "measured_leak": False},
-                  affected_lines=[2, len(data)+1], **_overlay(data))
-    if direction == "descending":
-        detail["plot_lines"] = len(data) + 3 - detail["plot_lines"]
+    detail = dict(candidates=candidates, numerically_valid=False)
     if not valid:
         detail.update(outcome="inconclusive", reason="No admissible, well-conditioned root. Inspect all candidates.",
                       gain_pct=None, power=None, heat=None, power_aw=None, residual=None, condition=None,
                       sensitivity_pct=None, refits=[])
-        return _native(detail)
+        return system, detail
     chosen = valid[0]
     y = chosen["state"]
     _, jac = system.eval(y)
@@ -392,7 +379,7 @@ def analyze(samples: np.ndarray, error_abs: float, *, direction: str = "ascendin
     j_err = np.max(abs(j_fd-jac))
     if j_err > JAC_TOL:
         failures.append("Jacobian and finite differences disagree.")
-    alternate = _Fit(*_projection(u, data[:, 1:], "simpson")).solve(y)
+    alternate = _Fit(*alternate_grid, multiplier=multiplier).solve(y)
     delta = max(abs(alternate["power"] - chosen["power"]), abs(alternate["heat"] - chosen["heat"]),
                 abs(alternate["gain_pct"] - chosen["gain_pct"])/100, max(abs(alternate["state"] - y)))
     if not alternate["accepted"] or delta > GRID_TOL:
@@ -401,6 +388,7 @@ def analyze(samples: np.ndarray, error_abs: float, *, direction: str = "ascendin
     if not all(s["accepted"] for s in stresses):
         failures.append("A sensitivity refit left the admissible domain.")
     gains = [s["gain_pct"] for s in [*valid, alternate, *stresses] if s["accepted"]]
+    numerically_valid = not failures
     if min(gains) <= 0 <= max(gains):
         failures.append("Refitted sensitivities or numerical grids allow both sides of the reference.")
     if abs(chosen["power"] - REF) <= GRID_TOL:
@@ -411,14 +399,93 @@ def analyze(samples: np.ndarray, error_abs: float, *, direction: str = "ascendin
                    residual_tolerance=RES_TOL, jacobian=jac, jacobian_max_error=j_err,
                    jacobian_tolerance=JAC_TOL, condition_max=COND_MAX, uniqueness="not established")
     sign = "above" if chosen["gain_pct"] > 0 else "below"
-    detail.update(outcome="inconclusive" if failures else "model-supported",
+    detail.update(numerically_valid=numerically_valid,
+                  outcome="inconclusive" if failures else "model-supported",
                   reason=" ".join(failures) if failures else
-                  f"All starts, quadratures and listed refits remain {sign} the elastic reference under the fixed model.",
+                  f"All starts, quadratures and fixed-law refits remain {sign} the elastic reference under the fixed model.",
                   gain_pct=chosen["gain_pct"], power=chosen["power"], heat=chosen["heat"],
                   power_aw=chosen["power"]*P0*1e18, residual=chosen["residual"], condition=chosen["condition"],
                   sensitivity_pct=[min(gains), max(gains)] if all(s["accepted"] for s in stresses) else None,
-                  uncertainties=perturb, refits=stresses, ledger=ledger, numerical=details,
-                  influence=_influences(system, u, data, direction == "descending"))
+                  uncertainties=perturb, refits=stresses, ledger=ledger, numerical=details)
+    return system, detail
+
+
+def _leakage_sensitivity(k, gq, alternate_grid, error_abs, budget, baseline):
+    """Compare fixed coefficients on the same projected scan. No interpolation or probability model."""
+    cases = []
+    for factor in LEAKAGE_FACTORS:
+        if factor == 1.:
+            result = baseline
+        else:
+            _, result = _balance(k, gq, alternate_grid, error_abs, budget, factor)
+        accepted = result["numerically_valid"]
+        state = result["candidates"][0]["state"] if accepted else None
+        gain = result["gain_pct"] if accepted else None
+        resolved = result["outcome"] == "model-supported"
+        case = dict(multiplier=factor, accepted=accepted, gain_pct=gain,
+                    delta_gain_pp=gain-baseline["gain_pct"] if accepted else None,
+                    power_aw=result["power_aw"] if accepted else None,
+                    sensitivity_pct=result["sensitivity_pct"] if accepted else None,
+                    state=state, temperature_mK=state[1::2]*TC*1000 if accepted else None,
+                    ledger=result.get("ledger") if accepted else None,
+                    direction=("above" if gain > 0 else "below") if resolved else "inconclusive",
+                    reasons=[] if resolved else [result["reason"]])
+        # The baseline evidence already lives in the parent result.
+        if factor != 1.:
+            case.update(candidates=result["candidates"], refits=result["refits"],
+                        numerical=result.get("numerical"))
+        cases.append(case)
+    directions = {row["direction"] for row in cases}
+    central = [row["gain_pct"] for row in cases if row["accepted"]]
+    tolerance = 100*GRID_TOL/REF
+    if min(central) < -tolerance and max(central) > tolerance:
+        reversal = True
+    elif len(central) < len(cases) or any(abs(x) <= tolerance for x in central):
+        reversal = None
+    else:
+        reversal = False
+    return dict(
+        scope="Sensitivity of central gains to a common island heat-loss coefficient. "
+              "Three illustrative cases only. No guaranteed interval or statistical coverage.",
+        driver="Scale both island heat-loss coefficients together and rebalance both temperatures "
+               "and potentials at fixed scan, bias, bath temperatures and exponent.",
+        next_test="Measure both islands' heat losses and electron temperatures under load, "
+                  "then compare with independent terminal current.",
+        certified=False, baseline_gain_pct=baseline["gain_pct"], sign_reversal=reversal,
+        direction=cases[0]["direction"] if len(directions) == 1 else "inconclusive",
+        cases=cases)
+
+
+def analyze(samples: np.ndarray, error_abs: float, *, direction: str = "ascending",
+            include_leakage_sensitivity: bool = True) -> dict:
+    """Replay preflighted micro-eV, t, r data. An intake pass is a prerequisite."""
+    if direction not in ("ascending", "descending"):
+        raise ValueError("Direction must describe the original sweep.")
+    if type(include_leakage_sensitivity) is not bool:
+        raise ValueError("Leakage sensitivity must be enabled or disabled explicitly.")
+    data, u, budget = _check(samples, error_abs)
+    k, gq = _projection(u, data[:, 1:], "gauss32")
+    detail = dict(profile=PROFILE, assumptions=ASSUMPTIONS,
+                  state_order=["muA_shift_kBTc", "TA_over_Tc", "muB_shift_kBTc", "TB_over_Tc"],
+                  inference_scope="Conditional power relative to a matched elastic channel under the fixed heat law.",
+                  next_test=NEXT, reference=REF, power_unit_aw=P0*1e18,
+                  units={"offset": "ueV", "t": "e^2/h", "r": "e^2/h", "power": "kB^2 Tc^2 / h",
+                         "heat": "kB^2 Tc^2 / h", "charge": "e kB Tc / h", "gain_pct": "%"},
+                  model={"scan_mK": 8, "cold_mK": 16, "hot_mK": 32, "bias_kBTc": V,
+                         "phonon_W_per_Kn": 2.752e-8, "n": EXPONENT, "measured_leak": False},
+                  affected_lines=[2, len(data)+1], **_overlay(data))
+    if direction == "descending":
+        detail["plot_lines"] = len(data) + 3 - detail["plot_lines"]
+    alternate_grid = _projection(u, data[:, 1:], "simpson")
+    system, nominal = _balance(k, gq, alternate_grid, error_abs, budget, 1.)
+    detail.update(nominal)
+    if nominal["power"] is None:
+        return _native(detail)
+    detail["influence"] = _influences(system, u, data, direction == "descending")
+    # Never pool the model sweep with the reference-law refits or its outcome.
+    if include_leakage_sensitivity and nominal["outcome"] == "model-supported":
+        detail["leakage_sensitivity"] = _leakage_sensitivity(
+            k, gq, alternate_grid, error_abs, budget, nominal)
     demo = _width_demo(data, detail["overlay"])
     if demo:
         detail["width_demo"] = demo

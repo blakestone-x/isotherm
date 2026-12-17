@@ -19,7 +19,22 @@ python -m lab replay --case clean --out ../example-to-verify
 python -m lab verify ../example-to-verify
 ```
 
+For an original application ZIP, use the same command with the archive path. There is no need to extract it manually.
+
+```sh
+python -m lab replay --case clean --zip ../example-to-verify.zip
+python -m lab verify ../example-to-verify.zip
+```
+
+Use a fresh destination for each replay. A successful verification can report an invalid or inconclusive scientific outcome. Review the outcome and reasons separately. ZIP intake is limited to the original workbench format with at most 256 files and 160 MiB of expanded payload. Unexpected paths, duplicate files, links and encrypted members are rejected. Allow up to 280 MiB of private temporary storage for ZIP staging and the input snapshot combined. Keep any separately recorded archive SHA-256 to identify the original container. The signature covers the manifest of files, not the ZIP compression metadata.
+
 The command checks the closed file set, Ed25519 signature, record identity, input hashes, review bindings, optional revealed custody chain, exact recorded runtime and source fingerprint. It fits again and compares the entire JSON tree, with relative 1e-9 or absolute 1e-10 tolerance for floats. A machine may produce different low-order digits or a different iteration count. A mismatch stops the check. Investigate before review. This software tolerance is separate from the 0.0001 normalized direct-solver acceptance limit.
+
+A signature covers the publisher's bytes. The verifier also checks whether those bytes agree with this installation and the recorded run. It compares every supplied source file and the dependency lock with the trusted release, checks the model policy and acquisition identity, verifies the transformation against intake and rebuilds the PDF from the checked result and review log. A substituted source copy, contradictory report or unsupported approval fails even if someone signs the changed manifest. Keep the original export intact, including line endings and PDF metadata. Re-saving the PDF in a viewer creates a different file.
+
+Verification uses temporary disk space for a private copy of the authenticated inputs, up to about 120 MiB for a maximum-size scan. Choose access-controlled temporary storage. Treat both the original directory and installed release as read-only during verification. Use a matching release for old exports because source and runtime mismatches stop verification.
+
+An included key alone gives no identity guarantee. Pin a fingerprint provided by a trusted administrator through a separate authenticated channel. Retain the original receipt outside the export to identify a wholly replaced bundle. A self-consistent local review history cannot prove that older decisions were never omitted. If the opened trial is included, the verifier checks the full four-step demo chain against the run and its prediction. Verify expected trial receipts and signer identities independently before relying on the order of events.
 
 For a new local export, an administrator can obtain the service's public fingerprint independently of the ZIP. From the workbench with the offline environment active run the following against the trusted data directory after the first export.
 

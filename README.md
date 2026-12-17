@@ -4,7 +4,7 @@ Isotherm is a local workbench for reviewing low-temperature electron transport s
 
 Try an example where two devices give the same calibration trace while their modeled power gains have opposite signs. The workbench withholds a decision until electron temperature can be established independently.
 
-**Scope** · Research software, version 0.1.0. Browser examples are synthetic. No laboratory device has been validated. Shared deployments are disabled. All processing stays on the local workstation.
+**Scope** · Research software, version 0.2.0. Browser examples are synthetic. No laboratory device has been validated. Shared deployments are disabled. All processing stays on the local workstation.
 
 ## Run locally
 
@@ -29,10 +29,14 @@ With the virtual environment active, run these commands from the project root. U
 python -m lab test
 python -m lab replay --case clean --out ../isotherm-clean
 python -m lab verify ../isotherm-clean
+python -m lab replay --case clean --zip ../isotherm-example.zip
+python -m lab verify ../isotherm-example.zip
 python -m lab replay --case deceptive
 python -m lab replay --case equal-scan
 python tools/validate_examples.py ../isotherm-examples
 ```
+
+The verifier accepts the ZIP from **Export evidence** directly. It stages only recognized files in a private temporary directory. For a reviewer handoff, use `--fingerprint` with a public-key SHA-256 from a separately trusted channel.
 
 Every saved example includes a two-page PDF, JSON result, run specification, review trail, relevant source files and a signed manifest. The verifier recalculates the result with the installed code. A valid signature from an included key establishes consistency. Independent authentication of the signer requires an externally trusted fingerprint. Use only a trusted matching checkout for verification.
 
@@ -48,6 +52,16 @@ Every saved example includes a two-page PDF, JSON result, run specification, rev
 | `controls` | Deliberately perturbed sweeps expose lag, heating, shape drift and bias dependence. |
 
 The reference scan assumes 8 mK calibration, 16 and 32 mK reservoirs, a single external spin-resolved mode per lead and fixed normalized bias 1.28. The assumed heat-loss model can reverse the result. Reported sensitivities have no statistical confidence level. Local convergence cannot establish global uniqueness.
+
+## What could reverse the clean result?
+
+The reference fit assumes a heat-loss coefficient for both floating islands. With the same scan and a coefficient 2.5 times larger, the central power gain moves from **+4.061% to −0.654%**. Rebalancing the two islands under input perturbations gives −1.674% to +0.368% in the latter case. The correct conclusion across those assumptions is **inconclusive**. Measure both islands’ heat losses and electron temperatures under load, then compare against independently measured current.
+
+The workbench, CLI, standalone viewer and PDF distinguish this sensitivity from the fixed-model result. See [the calculation and diagnostic table](docs/PHYSICS.md#island-heat-loss-sensitivity).
+
+## Version compatibility
+
+A report is tied to the source and runtime that created it. Verify earlier public examples using the [0.1.0 source snapshot](https://github.com/blakestone-x/isotherm/tree/57583b2bd2522586c0441781483a349fcd40d129) and the original environment. Use a fresh directory for new runs. Keep old observations, receipts and reviews intact.
 
 ## Methods and review
 

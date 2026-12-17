@@ -1,6 +1,6 @@
 # Fixed thermal replay
 
-This engine answers one conditional question. For a synthetic one-mode filter scanned at 8 mK, do the computed power and the listed nonlinear sensitivity refits fall on the same side of the matched elastic reference? It gives no device approval, efficiency claim, statistical confidence level or certified power enclosure. The model borrows an island heat law from a different device.
+This engine answers one conditional question. For a synthetic one-mode filter scanned at 8 mK, do the computed power and the nonlinear input-error refits under the same heat law fall on the same side of the matched elastic reference? It gives no device approval, efficiency claim, statistical confidence level or certified power enclosure. The model borrows an island heat law from a different device.
 
 ## Evidence boundary
 
@@ -67,6 +67,20 @@ P_D-P_y J^{-1}\operatorname{diag}(-1,-1,1,1).
 
 The code projects this derivative back to both conductance curves. It takes opposing sign patterns on the quadrature nodes at the declared error and again at sample plus interpolation error with signed tail perturbations. It solves all four balances again for each case. These are relaxed stress directions. They may extend beyond a realizable transmission, and the calculation does not clip them. The reported span includes accepted primary starts, the alternate grid and four refits. It is a sensitivity range without statistical coverage or guaranteed enclosure. Nonlinear extrema, calibration mistakes and physical model errors may exceed it. No directed-rounding guarantee is asserted for this solver.
 
+## Island heat-loss sensitivity
+
+A supported reference replay also records a separate `leakage_sensitivity` calculation. Each case multiplies the coefficient of the assumed heat law for both islands by the same factor. The scan, bath temperatures, bias and exponent remain fixed. The solver rebalances both floating potentials and temperatures, so the actual lost heat need not scale linearly with the multiplier. The three factors are illustrative. They have no assigned probabilities, and their endpoints do not bound an actual device.
+
+The 1× row reuses the parent fit, candidate list, numerical checks and input-error refits. At 0.5× and 2.5× the solver repeats all three starts, the independent quadrature, Jacobian and conservation checks, and the four nonlinear input perturbations **with the changed coefficient**. The JSON preserves all trial states. Temperatures are in mK in A,B order. Each `delta_gain_pp` is a percentage-point change from the parent gain. These extra cases leave the fixed-law decision and its input sensitivity span unchanged. To omit the comparison in a direct library call, pass `include_leakage_sensitivity=False` to `analyze`. Inconclusive reference runs skip the comparison.
+
+| Assumed coefficient | Island A, mK | Island B, mK | Clean central gain | Input refits and grid checks | Direction compared with reference |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 0.5× | 18.490 | 28.775 | +6.310% | +5.269% to +7.352% | Above |
+| 1× | 18.097 | 28.026 | +4.061% | +3.027% to +5.096% | Above |
+| 2.5× | 17.382 | 26.551 | −0.654% | −1.674% to +0.368% | Inconclusive |
+
+The 2.5× central estimate changes sign. Its refits still allow both directions. `accepted` refers only to numerical checks. A rejected alternative retains its candidates and has null summary estimates. `sign_reversal` reports whether sampled central estimates lie on opposite sides of the numerical decision margin. It is null if no reversal was found and any case failed or was too close to the margin. The group `direction` is inconclusive when any case is unresolved or the cases disagree. Neither a reversal nor agreement certifies a device decision or bounds behavior between sampled coefficients. The next test is an independent measurement of island temperatures, heat losses and load current under bias.
+
 ## Reproduction and what changes the decision
 
 Run `python -B -m unittest -v tests.test_physics` from the release root after installing the pinned dependencies. Tests use the synthetic fixtures under fixtures/ and the original matrix solver. Single-threaded BLAS is recommended.
@@ -77,6 +91,6 @@ Run `python -B -m unittest -v tests.test_physics` from the release root after in
 | Asymmetric centers 0.5 and 1.1 | Replay +2.45690% | Direct power and heat agree within 0.0001 normalized units |
 | Reversed centers 1.1 and 0.5 | Replay +3.15118% | Exchanging t and r changes the result |
 | 0.50 µeV synthetic step | Nominal −0.231%, refits approximately −1.258% to +0.798% | Inconclusive |
-| Separate test multiplying the assumed heat loss by 2.5 | Clean replay falls from +4.061% to −0.654% | A model change outside the fixed profile can overturn the result |
+| Assumed heat-loss coefficient multiplied by 2.5 | Clean central gain falls from +4.061% to −0.654% | The direction remains unresolved under input errors |
 
 For the clean fixture the input sensitivities span approximately +3.027% to +5.096% under the assumed law. The independent next experiment should measure electron temperature and island heat loss on the same device, check both sweep directions, repeat at operating bias and compare the preregistered current with a withheld terminal measurement. A positive synthetic result alone supplies no basis to approve a device.

@@ -16,10 +16,10 @@ def scan(name="clean"):
     return np.loadtxt(ROOT / "fixtures" / f"{name}.csv", delimiter=",", skiprows=1)
 
 
-def direct(a=.75, b=.75):
+def direct(a=.75, b=.75, *, scale=1.):
     # Independent scattering calculation using the byte-frozen 4x4 matrix
     # implementation in the Transport-Lab engineering research snapshot.
-    return original.solve(original.grid(44, 90), a=a, b=b, matrix=True)
+    return original.solve(original.grid(44, 90), a=a, b=b, scale=scale, matrix=True)
 
 
 class Physics(unittest.TestCase):
@@ -59,6 +59,13 @@ class Physics(unittest.TestCase):
                 self.assertLess(abs(fit["power"] - truth["p"]), 1e-4)
                 self.assertLess(abs(fit["heat"] - truth["heat"]/truth["P0"]), 1e-4)
                 self.assertNotIn("width_demo", fit)
+                sweep = fit["leakage_sensitivity"]
+                high = sweep["cases"][-1]
+                self.assertIs(sweep["sign_reversal"], a < b)
+                self.assertEqual(high["direction"], "below" if a < b else "inconclusive")
+                self.assertEqual(sweep["direction"], "inconclusive")
+                scaled = direct(a, b, scale=high["multiplier"])
+                self.assertLess(abs(high["power_aw"]/fit["power_unit_aw"] - scaled["p"]), 1e-4)
                 powers.append(fit["power"])
         self.assertGreater(powers[1] - powers[0], .002)
 
@@ -117,6 +124,7 @@ class Physics(unittest.TestCase):
         self.assertGreater(near["sensitivity_pct"][1], 0)
         self.assertEqual(near["outcome"], "inconclusive")
         self.assertIn("both sides", near["reason"])
+        self.assertNotIn("leakage_sensitivity", near)
 
     def test_failure_modes(self):
         singular = self.data.copy()
@@ -145,12 +153,71 @@ class Physics(unittest.TestCase):
             p.analyze(self.data, .0005, direction="auto")
 
     def test_illustrative_leak_change_can_reverse_power(self):
-        # Explicitly experimental model change, outside reference replay.
-        q = p._projection(self.data[:, 0]/p.UNIT, self.data[:, 1:], "gauss32")
-        perturb = p._Fit(*q, multiplier=2.5).solve(p.SEEDS[0])
-        self.assertTrue(perturb["accepted"])
-        self.assertLess(perturb["gain_pct"], 0)
-        self.assertGreater(self.out["gain_pct"], 0)
+        sweep = self.out["leakage_sensitivity"]
+        self.assertFalse(sweep["certified"])
+        self.assertTrue(sweep["sign_reversal"])
+        self.assertEqual(sweep["direction"], "inconclusive")
+        self.assertEqual(sweep["baseline_gain_pct"], self.out["gain_pct"])
+        self.assertEqual([c["multiplier"] for c in sweep["cases"]], [.5, 1., 2.5])
+        low, nominal, high = sweep["cases"]
+        self.assertEqual(nominal["state"], self.out["candidates"][0]["state"])
+        self.assertEqual(nominal["ledger"], self.out["ledger"])
+        self.assertEqual(nominal["sensitivity_pct"], self.out["sensitivity_pct"])
+        self.assertAlmostEqual(low["gain_pct"], 6.30972694, places=7)
+        self.assertAlmostEqual(high["gain_pct"], -.65375865, places=7)
+        self.assertAlmostEqual(high["delta_gain_pp"], -4.71431833, places=7)
+        self.assertEqual(high["direction"], "inconclusive")
+        np.testing.assert_allclose(high["sensitivity_pct"], [-1.67383084, .36806121], atol=1e-7)
+        self.assertGreater(self.out["sensitivity_pct"][0], 3.)
+        for c in (low, high):
+            with self.subTest(coefficient=c["multiplier"]):
+                self.assertTrue(c["accepted"])
+                self.assertEqual(len(c["candidates"]), len(p.SEEDS))
+                self.assertEqual(len(c["refits"]), 4)
+                self.assertLess(c["numerical"]["grid_max_delta"], p.GRID_TOL)
+                self.assertLess(c["numerical"]["jacobian_max_error"], p.JAC_TOL)
+                ledger = c["ledger"]
+                self.assertLess(abs(ledger["heat_closure"]), 1e-9)
+                for i in (1, 3):
+                    self.assertLess(abs(ledger["charge"][i]), 1e-9)
+                    self.assertAlmostEqual(-ledger["electronic_energy"][i],
+                                           ledger["island_to_cold"][i//2], places=9)
+                # Independent, direct four-port comparator rebalances each modified heat law.
+                truth = direct(scale=c["multiplier"])
+                self.assertLess(abs(ledger["electrical_work"]-truth["p"]), 1e-4)
+                self.assertLess(abs(ledger["hot_electronic_heat"]-truth["heat"]/truth["P0"]), 1e-4)
+                np.testing.assert_allclose(c["temperature_mK"], [truth["TA"]*1000, truth["TB"]*1000],
+                                           rtol=0, atol=.001)
+                temp_ratio = np.array(c["state"][1::2])
+                expected = c["multiplier"] * p.SCALE * (temp_ratio**p.EXPONENT - 1.)
+                np.testing.assert_allclose(ledger["island_to_cold"], expected, atol=1e-12)
+                self.assertGreater(np.min(abs(np.array(c["state"])-nominal["state"])), .001)
+
+    def test_leakage_optional_and_failure_does_not_change_fixed_law(self):
+        fixed = p.analyze(self.data, .0005, include_leakage_sensitivity=False)
+        self.assertEqual(fixed, {k:v for k,v in self.out.items() if k != "leakage_sensitivity"})
+        with self.assertRaises(ValueError):
+            p.analyze(self.data, .0005, include_leakage_sensitivity="false")
+        original_solve = p._Fit.solve
+
+        def reject_high_loss(system, seed):
+            row = original_solve(system, seed)
+            if system.multiplier == 2.5:
+                row.update(accepted=False, reasons=["Injected rejection."])
+            return row
+
+        with patch.object(p._Fit, "solve", reject_high_loss):
+            result = p.analyze(self.data, .0005)
+        sweep = result.pop("leakage_sensitivity")
+        self.assertEqual(fixed, result)
+        self.assertIsNone(sweep["sign_reversal"])
+        self.assertEqual(sweep["direction"], "inconclusive")
+        high = sweep["cases"][-1]
+        self.assertFalse(high["accepted"])
+        self.assertTrue(high["reasons"])
+        self.assertEqual(len(high["candidates"]), len(p.SEEDS))
+        for key in ("gain_pct", "power_aw", "state", "temperature_mK", "ledger", "sensitivity_pct"):
+            self.assertIsNone(high[key])
 
 
 if __name__ == "__main__":

@@ -53,6 +53,11 @@ for(const k of ['main','nav','plot','legend','cursor']){
 }
 assert($('main').innerHTML.includes('+4.061%'));
 assert($('plot').innerHTML.includes('<path'));
+assert($('main').innerHTML.includes('Heat-loss sensitivity is inconclusive'));
+assert($('main').innerHTML.includes('−0.654%'));
+assert($('main').innerHTML.includes('−1.674% to +0.368%'));
+assert($('main').innerHTML.includes('1× · reference'));
+console.log('PASS  nominal and rebalanced heat-loss decisions are separate');
 assert($('cursor').innerHTML.includes('CSV 802'));
 $('plot').onkeydown({key:'ArrowRight',preventDefault(){}});
 assert($('cursor').innerHTML.includes('CSV 803'));
@@ -89,6 +94,7 @@ for(const k of ['deceptive','ambiguous']){
   assert.equal(s.run.model,'intake');
   assert.equal(s.run.result.processing,'blocked');
   assert(!s.run.result.power_aw);
+  assert(!$('main').innerHTML.includes('How heat loss changes the result'));
 }
 console.log('PASS  deceptive and ambiguous intake blocked in client');
 await load('asymmetric-a');
